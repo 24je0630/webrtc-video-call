@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import socket from "./socket/socket";
-import VideoCall from "./components/videoCall";
+import VideoCall from "./components/videocall";
 
 function App() {
     const [roomId, setRoomId] = useState("");
