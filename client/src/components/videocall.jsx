@@ -57,8 +57,7 @@ function VideoCall({ roomId }) {
         ];
 
         const pc = new RTCPeerConnection({
-            iceServers,
-            iceTransportPolicy: "all"
+            iceServers
         });
 
         peerConnectionRef.current = pc;
@@ -94,24 +93,13 @@ function VideoCall({ roomId }) {
     };
 
     useEffect(() => {
-        if (!roomId) {
-            setError("Room ID is missing.");
-            return;
-        }
-
-        const joinRoom = () => {
-            console.log("Joining room:", roomId);
-            socket.emit("join-room", roomId);
-        };
-
-        const handleRoomJoined = async ({ users = [] } = {}) => {
-            console.log("Joined room. Existing users:", users);
-
-            // The new user creates the offer if another user exists.
-            if (users.length === 0) return;
+        const handleUserJoined = async userId => {
+            console.log("New user joined:", userId);
 
             try {
                 const pc = await createPeerConnection();
+
+                if (pc.signalingState !== "stable") return;
 
                 const offer = await pc.createOffer();
                 await pc.setLocalDescription(offer);
@@ -121,7 +109,7 @@ function VideoCall({ roomId }) {
                     offer
                 });
             } catch (err) {
-                console.error("Offer creation error:", err);
+                console.error("Offer error:", err);
                 setError("Unable to create connection.");
             }
         };
@@ -176,7 +164,7 @@ function VideoCall({ roomId }) {
                     pendingCandidatesRef.current = [];
                 }
             } catch (err) {
-                console.error("Answer handling error:", err);
+                console.error("Answer error:", err);
             }
         };
 
@@ -197,9 +185,12 @@ function VideoCall({ roomId }) {
             }
         };
 
-        const handleUserLeft = () => {
+        const handleUserLeft = userId => {
+            console.log("User left:", userId);
+
             peerConnectionRef.current?.close();
             peerConnectionRef.current = null;
+
             pendingCandidatesRef.current = [];
 
             if (remoteVideoRef.current) {
@@ -207,26 +198,18 @@ function VideoCall({ roomId }) {
             }
         };
 
-        socket.on("connect", joinRoom);
-        socket.on("room-joined", handleRoomJoined);
+        socket.on("user-joined", handleUserJoined);
         socket.on("offer", handleOffer);
         socket.on("answer", handleAnswer);
         socket.on("ice-candidate", handleIceCandidate);
         socket.on("user-left", handleUserLeft);
 
-        if (socket.connected) {
-            joinRoom();
-        }
-
         return () => {
-            socket.off("connect", joinRoom);
-            socket.off("room-joined", handleRoomJoined);
+            socket.off("user-joined", handleUserJoined);
             socket.off("offer", handleOffer);
             socket.off("answer", handleAnswer);
             socket.off("ice-candidate", handleIceCandidate);
             socket.off("user-left", handleUserLeft);
-
-            socket.emit("leave-room", roomId);
 
             peerConnectionRef.current?.close();
             peerConnectionRef.current = null;
@@ -245,7 +228,7 @@ function VideoCall({ roomId }) {
             await ensureLocalStream();
             setError("");
         } catch (err) {
-            console.error(err);
+            console.error("Camera error:", err);
             setError("Unable to access camera or microphone.");
         }
     };
@@ -253,10 +236,12 @@ function VideoCall({ roomId }) {
     return (
         <div>
             <h2>Video Call</h2>
-
             <p>Room ID: {roomId}</p>
 
-            <button onClick={startCamera} disabled={cameraStarted}>
+            <button
+                onClick={startCamera}
+                disabled={cameraStarted}
+            >
                 {cameraStarted ? "Camera Started" : "Start Camera"}
             </button>
 
