@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import socket from "./socket/socket";
 import VideoCall from "./components/videocall";
@@ -8,29 +9,51 @@ function App() {
     const [users, setUsers] = useState([]);
 
     useEffect(() => {
-        const handleRoomJoined = (data) => {
-            setJoined(true);
-            setUsers(data.users);
+        const handleConnect = () => {
+            console.log("Connected to backend:", socket.id);
+        };
 
-            console.log("Joined room:", data.roomId);
-            console.log("Existing users:", data.users);
+        const handleConnectError = (error) => {
+            console.error("Socket connection error:", error.message);
+        };
+
+        const handleRoomJoined = (data) => {
+            console.log("Room joined successfully:", data);
+
+            setJoined(true);
+            setUsers(data.users || []);
         };
 
         const handleUserJoined = (userId) => {
-            setUsers((prev) => [...prev, userId]);
             console.log("New user joined:", userId);
+
+            setUsers((prev) => {
+                if (prev.includes(userId)) return prev;
+                return [...prev, userId];
+            });
         };
 
         const handleUserLeft = (userId) => {
-            setUsers((prev) => prev.filter((id) => id !== userId));
             console.log("User left:", userId);
+
+            setUsers((prev) =>
+                prev.filter((id) => id !== userId)
+            );
         };
 
+        socket.on("connect", handleConnect);
+        socket.on("connect_error", handleConnectError);
         socket.on("room-joined", handleRoomJoined);
         socket.on("user-joined", handleUserJoined);
         socket.on("user-left", handleUserLeft);
 
+        if (socket.connected) {
+            console.log("Already connected:", socket.id);
+        }
+
         return () => {
+            socket.off("connect", handleConnect);
+            socket.off("connect_error", handleConnectError);
             socket.off("room-joined", handleRoomJoined);
             socket.off("user-joined", handleUserJoined);
             socket.off("user-left", handleUserLeft);
@@ -38,12 +61,36 @@ function App() {
     }, []);
 
     const joinRoom = () => {
-        if (!roomId.trim()) return;
-        socket.emit("join-room", roomId.trim());
+        console.log("Join button clicked");
+        console.log("Socket connected:", socket.connected);
+        console.log("Socket ID:", socket.id);
+        console.log("Room ID:", roomId);
+
+        if (!roomId.trim()) {
+            console.log("Room ID is empty");
+            return;
+        }
+
+        if (!socket.connected) {
+            console.error("Socket is not connected!");
+            return;
+        }
+
+        socket.emit("join-room", roomId.trim(), (response) => {
+            console.log("Join acknowledgement:", response);
+
+            if (!response || !response.success) {
+                console.error(
+                    "Failed to join room:",
+                    response?.message || "No acknowledgement received"
+                );
+            }
+        });
     };
 
     const leaveRoom = () => {
         socket.emit("leave-room");
+
         setJoined(false);
         setUsers([]);
     };
