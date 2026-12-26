@@ -458,7 +458,7 @@ function VideoCall({ roomId }) {
 
                         <button onClick={toggleCamera}>
                             {cameraOn
-                                ? "Turn Camera Off"s
+                                ? "Turn Camera Off"
                                 : "Turn Camera On"}
                         </button>
 
