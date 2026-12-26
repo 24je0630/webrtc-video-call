@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import socket from "../socket/socket";
 
 function VideoCall({ roomId }) {
@@ -8,10 +8,10 @@ function VideoCall({ roomId }) {
 
     const peerConnectionRef = useRef(null);
     const localStreamRef = useRef(null);
-    const remotePeerIdRef = useRef(null);
+    const remoteStreamRef = useRef(new MediaStream());
 
+    const remotePeerIdRef = useRef(null);
     const pendingPeersRef = useRef(new Set());
-    const offeredPeersRef = useRef(new Set());
     const pendingOfferRef = useRef(null);
     const pendingIceCandidatesRef = useRef([]);
 
@@ -20,110 +20,152 @@ function VideoCall({ roomId }) {
     const [cameraOn, setCameraOn] = useState(true);
     const [callStatus, setCallStatus] = useState("Not started");
 
+    // Configure STUN and TURN servers here.
+    // Add your regenerated Metered TURN configuration locally.
     const iceServers = {
         iceServers: [
             { urls: "stun:stun.relay.metered.ca:80" },
-            // Add your regenerated Metered TURN configuration here.
         ],
     };
 
-    // Create peer connection
-    const createPeerConnection = (peerId) => {
+    const closePeerConnection = useCallback(() => {
         if (peerConnectionRef.current) {
+            peerConnectionRef.current.ontrack = null;
+            peerConnectionRef.current.onicecandidate = null;
             peerConnectionRef.current.close();
+            peerConnectionRef.current = null;
         }
 
+        remoteStreamRef.current = new MediaStream();
+
+        if (remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = null;
+        }
+    }, []);
+
+    const createPeerConnection = useCallback((peerId) => {
+        if (
+            peerConnectionRef.current &&
+            remotePeerIdRef.current === peerId
+        ) {
+            return peerConnectionRef.current;
+        }
+
+        closePeerConnection();
+
         remotePeerIdRef.current = peerId;
-        pendingIceCandidatesRef.current = [];
 
         const pc = new RTCPeerConnection(iceServers);
 
         peerConnectionRef.current = pc;
+        remoteStreamRef.current = new MediaStream();
 
-        // Add local audio and video tracks
+        // Add local audio and video tracks.
         if (localStreamRef.current) {
             localStreamRef.current.getTracks().forEach((track) => {
                 pc.addTrack(track, localStreamRef.current);
             });
         }
 
-        // Receive remote video
+        // Receive remote audio and video.
         pc.ontrack = (event) => {
-            console.log("Remote track received:", event.track.kind);
+            console.log("REMOTE TRACK RECEIVED:", event.track.kind);
 
-            if (remoteVideoRef.current && event.streams[0]) {
-                remoteVideoRef.current.srcObject = event.streams[0];
-                remoteVideoRef.current.play().catch(console.error);
+            const remoteStream = remoteStreamRef.current;
+
+            if (!remoteStream.getTracks().some(
+                (track) => track.id === event.track.id
+            )) {
+                remoteStream.addTrack(event.track);
             }
 
-            setCallStatus("Remote media received");
+            if (remoteVideoRef.current) {
+                remoteVideoRef.current.srcObject = remoteStream;
+
+                remoteVideoRef.current.play().catch((error) => {
+                    console.error("Remote video playback error:", error);
+                });
+            }
+
+            setCallStatus("Receiving remote media");
         };
 
-        // Send ICE candidates
+        // Send ICE candidates to the other user.
         pc.onicecandidate = (event) => {
-            if (event.candidate && remotePeerIdRef.current) {
+            if (event.candidate) {
                 socket.emit("ice-candidate", {
                     roomId,
-                    target: remotePeerIdRef.current,
+                    target: peerId,
                     candidate: event.candidate,
                 });
             }
         };
 
+        pc.oniceconnectionstatechange = () => {
+            console.log("ICE STATE:", pc.iceConnectionState);
+
+            if (
+                pc.iceConnectionState === "connected" ||
+                pc.iceConnectionState === "completed"
+            ) {
+                setCallStatus("Connected");
+            } else if (pc.iceConnectionState === "failed") {
+                setCallStatus("Connection failed - check TURN");
+            } else if (pc.iceConnectionState === "disconnected") {
+                setCallStatus("Connection interrupted");
+            }
+        };
+
         pc.onconnectionstatechange = () => {
-            console.log("Peer connection:", pc.connectionState);
+            console.log("CONNECTION STATE:", pc.connectionState);
 
             if (pc.connectionState === "connected") {
                 setCallStatus("Connected");
             } else if (pc.connectionState === "failed") {
-                setCallStatus("Connection failed. Check TURN configuration.");
+                setCallStatus("Connection failed");
             } else if (pc.connectionState === "disconnected") {
-                setCallStatus("Peer disconnected");
+                setCallStatus("Disconnected");
             }
         };
 
-        pc.oniceconnectionstatechange = () => {
-            console.log("ICE state:", pc.iceConnectionState);
+        pc.onsignalingstatechange = () => {
+            console.log("SIGNALING STATE:", pc.signalingState);
         };
 
         return pc;
-    };
+    }, [roomId, closePeerConnection]);
 
-    // Process incoming ICE candidates
-    const processPendingIceCandidates = async (pc, peerId) => {
-        const pending = pendingIceCandidatesRef.current;
+    const processPendingIceCandidates = useCallback(async () => {
+        const pc = peerConnectionRef.current;
 
-        const remaining = [];
+        if (!pc || !pc.remoteDescription) return;
 
-        for (const item of pending) {
-            if (item.from !== peerId) {
-                remaining.push(item);
-                continue;
-            }
+        const candidates = [...pendingIceCandidatesRef.current];
+        pendingIceCandidatesRef.current = [];
 
+        for (const candidate of candidates) {
             try {
                 await pc.addIceCandidate(
-                    new RTCIceCandidate(item.candidate)
+                    new RTCIceCandidate(candidate)
                 );
             } catch (error) {
                 console.error("Pending ICE error:", error);
             }
         }
+    }, []);
 
-        pendingIceCandidatesRef.current = remaining;
-    };
-
-    // Process an incoming offer
-    const handleIncomingOffer = async (offer, from) => {
-        if (!localStreamRef.current) {
-            console.log("Camera not started. Saving incoming offer.");
-
-            pendingOfferRef.current = { offer, from };
-            return;
-        }
-
+    const handleIncomingOffer = useCallback(async (offer, from) => {
         try {
-            console.log("Processing offer from:", from);
+            if (!localStreamRef.current) {
+                console.log("Camera not started. Saving incoming offer.");
+
+                pendingOfferRef.current = { offer, from };
+                remotePeerIdRef.current = from;
+                setCallStatus("Waiting for camera");
+                return;
+            }
+
+            console.log("Incoming offer from:", from);
 
             const pc = createPeerConnection(from);
 
@@ -131,7 +173,7 @@ function VideoCall({ roomId }) {
                 new RTCSessionDescription(offer)
             );
 
-            await processPendingIceCandidates(pc, from);
+            await processPendingIceCandidates();
 
             const answer = await pc.createAnswer();
 
@@ -144,25 +186,25 @@ function VideoCall({ roomId }) {
             });
 
             setCallStatus("Answer sent");
-
-            console.log("Answer sent to:", from);
         } catch (error) {
-            console.error("Offer processing error:", error);
-            setCallStatus("Unable to process offer");
+            console.error("Error handling offer:", error);
+            setCallStatus("Offer handling failed");
         }
-    };
+    }, [roomId, createPeerConnection, processPendingIceCandidates]);
 
-    // Create and send an offer
-    const makeOffer = async (peerId) => {
-        if (
-            !localStreamRef.current ||
-            offeredPeersRef.current.has(peerId)
-        ) {
-            return;
-        }
-
+    const makeOffer = useCallback(async (peerId) => {
         try {
-            offeredPeersRef.current.add(peerId);
+            if (!localStreamRef.current) {
+                pendingPeersRef.current.add(peerId);
+                return;
+            }
+
+            if (
+                peerConnectionRef.current &&
+                remotePeerIdRef.current === peerId
+            ) {
+                return;
+            }
 
             console.log("Creating offer for:", peerId);
 
@@ -178,128 +220,70 @@ function VideoCall({ roomId }) {
                 offer: pc.localDescription,
             });
 
-            setCallStatus("Calling...");
-
-            console.log("Offer sent to:", peerId);
+            setCallStatus("Offer sent");
         } catch (error) {
-            console.error("Offer error:", error);
-
-            offeredPeersRef.current.delete(peerId);
-
-            setCallStatus("Unable to create offer");
+            console.error("Error creating offer:", error);
+            setCallStatus("Offer creation failed");
         }
-    };
+    }, [roomId, createPeerConnection]);
 
-    // Start camera and microphone
-    const startCamera = async () => {
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: true,
-                audio: true,
-            });
-
-            localStreamRef.current = stream;
-
-            setCameraStarted(true);
-            setMicOn(true);
-            setCameraOn(true);
-
-            setCallStatus("Camera and microphone ready");
-
-            console.log("LOCAL STREAM:", stream);
-            console.log("VIDEO TRACKS:", stream.getVideoTracks());
-            console.log("AUDIO TRACKS:", stream.getAudioTracks());
-
-            // Process an offer that arrived before camera startup
-            if (pendingOfferRef.current) {
-                const { offer, from } = pendingOfferRef.current;
-
-                pendingOfferRef.current = null;
-
-                await handleIncomingOffer(offer, from);
-            }
-
-            // Send offers to users who joined earlier
-            for (const peerId of pendingPeersRef.current) {
-                await makeOffer(peerId);
-            }
-        } catch (error) {
-            console.error("Camera error name:", error.name);
-            console.error("Camera error message:", error.message);
-            console.error("Full camera error:", error);
-
-            alert(`${error.name}: ${error.message}`);
-
-            setCallStatus("Unable to access camera or microphone");
-        }
-    };
-
-    // Attach local stream after video element renders
+    // Listen for Socket.IO signaling events.
     useEffect(() => {
-        if (cameraStarted && localVideoRef.current && localStreamRef.current) {
-            localVideoRef.current.srcObject = localStreamRef.current;
+        const handleUserJoined = (peerId) => {
+            console.log("USER JOINED:", peerId);
 
-            localVideoRef.current.play().catch(console.error);
-        }
-    }, [cameraStarted]);
+            pendingPeersRef.current.add(peerId);
 
-    // Socket event listeners
-    useEffect(() => {
-        const handleUserJoined = (userId) => {
-            console.log("User joined:", userId);
-
-            pendingPeersRef.current.add(userId);
-
+            // The existing user initiates the offer.
             if (localStreamRef.current) {
-                makeOffer(userId);
+                makeOffer(peerId);
             }
         };
 
-        const handleOffer = async ({ offer, from }) => {
-            await handleIncomingOffer(offer, from);
+        const handleOffer = ({ offer, from }) => {
+            console.log("OFFER RECEIVED FROM:", from);
+            handleIncomingOffer(offer, from);
         };
 
         const handleAnswer = async ({ answer, from }) => {
             try {
-                const pc = peerConnectionRef.current;
+                console.log("ANSWER RECEIVED FROM:", from);
 
                 if (
-                    !pc ||
-                    from !== remotePeerIdRef.current
+                    !peerConnectionRef.current ||
+                    remotePeerIdRef.current !== from
                 ) {
+                    console.warn("Answer received from unexpected peer");
                     return;
                 }
 
-                await pc.setRemoteDescription(
+                await peerConnectionRef.current.setRemoteDescription(
                     new RTCSessionDescription(answer)
                 );
 
-                await processPendingIceCandidates(pc, from);
-
-                console.log("Answer received from:", from);
+                await processPendingIceCandidates();
 
                 setCallStatus("Answer received");
             } catch (error) {
-                console.error("Answer processing error:", error);
+                console.error("Error handling answer:", error);
             }
         };
 
         const handleIceCandidate = async ({ candidate, from }) => {
             try {
-                if (!candidate) return;
+                console.log("ICE CANDIDATE RECEIVED FROM:", from);
+
+                if (
+                    remotePeerIdRef.current &&
+                    remotePeerIdRef.current !== from
+                ) {
+                    return;
+                }
 
                 const pc = peerConnectionRef.current;
 
-                if (
-                    !pc ||
-                    from !== remotePeerIdRef.current ||
-                    !pc.remoteDescription
-                ) {
-                    pendingIceCandidatesRef.current.push({
-                        candidate,
-                        from,
-                    });
-
+                if (!pc || !pc.remoteDescription) {
+                    pendingIceCandidatesRef.current.push(candidate);
                     return;
                 }
 
@@ -311,25 +295,19 @@ function VideoCall({ roomId }) {
             }
         };
 
-        const handleUserLeft = (userId) => {
-            console.log("User left:", userId);
+        const handleUserLeft = (peerId) => {
+            console.log("USER LEFT:", peerId);
 
-            pendingPeersRef.current.delete(userId);
-            offeredPeersRef.current.delete(userId);
-
-            if (remotePeerIdRef.current === userId) {
-                peerConnectionRef.current?.close();
-
-                peerConnectionRef.current = null;
+            if (remotePeerIdRef.current === peerId) {
+                closePeerConnection();
                 remotePeerIdRef.current = null;
                 pendingIceCandidatesRef.current = [];
-
-                if (remoteVideoRef.current) {
-                    remoteVideoRef.current.srcObject = null;
-                }
+                pendingOfferRef.current = null;
 
                 setCallStatus("Other user left");
             }
+
+            pendingPeersRef.current.delete(peerId);
         };
 
         socket.on("user-joined", handleUserJoined);
@@ -345,40 +323,89 @@ function VideoCall({ roomId }) {
             socket.off("ice-candidate", handleIceCandidate);
             socket.off("user-left", handleUserLeft);
         };
-    }, [roomId]);
+    }, [
+        handleIncomingOffer,
+        makeOffer,
+        processPendingIceCandidates,
+        closePeerConnection,
+    ]);
 
-    // Microphone toggle
+    // Start local camera and microphone.
+    const startCamera = async () => {
+        try {
+            if (localStreamRef.current) return;
+
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true,
+            });
+
+            localStreamRef.current = stream;
+
+            console.log("LOCAL STREAM:", stream);
+            console.log("VIDEO TRACKS:", stream.getVideoTracks());
+            console.log("AUDIO TRACKS:", stream.getAudioTracks());
+
+            if (localVideoRef.current) {
+                localVideoRef.current.srcObject = stream;
+            }
+
+            setCameraStarted(true);
+            setMicOn(true);
+            setCameraOn(true);
+            setCallStatus("Camera started");
+
+            // Process an offer received before camera startup.
+            if (pendingOfferRef.current) {
+                const { offer, from } = pendingOfferRef.current;
+                pendingOfferRef.current = null;
+
+                await handleIncomingOffer(offer, from);
+            } else {
+                // Initiate offers to users already waiting.
+                const peers = [...pendingPeersRef.current];
+
+                for (const peerId of peers) {
+                    await makeOffer(peerId);
+                }
+            }
+        } catch (error) {
+            console.error("Camera error:", error);
+            setCallStatus("Unable to access camera or microphone");
+        }
+    };
+
+    // Microphone control.
     const toggleMic = () => {
         if (!localStreamRef.current) return;
 
-        const newState = !micOn;
+        const tracks = localStreamRef.current.getAudioTracks();
 
-        localStreamRef.current.getAudioTracks().forEach((track) => {
-            track.enabled = newState;
+        tracks.forEach((track) => {
+            track.enabled = !track.enabled;
         });
 
-        setMicOn(newState);
+        setMicOn(tracks.some((track) => track.enabled));
     };
 
-    // Camera toggle
+    // Camera control.
     const toggleCamera = () => {
         if (!localStreamRef.current) return;
 
-        const newState = !cameraOn;
+        const tracks = localStreamRef.current.getVideoTracks();
 
-        localStreamRef.current.getVideoTracks().forEach((track) => {
-            track.enabled = newState;
+        tracks.forEach((track) => {
+            track.enabled = !track.enabled;
         });
 
-        setCameraOn(newState);
+        setCameraOn(tracks.some((track) => track.enabled));
     };
 
-    // End call
+    // End call and release media resources.
     const endCall = () => {
-        peerConnectionRef.current?.close();
+        socket.emit("leave-room");
 
-        peerConnectionRef.current = null;
-        remotePeerIdRef.current = null;
+        closePeerConnection();
 
         if (localStreamRef.current) {
             localStreamRef.current.getTracks().forEach((track) => {
@@ -388,18 +415,14 @@ function VideoCall({ roomId }) {
             localStreamRef.current = null;
         }
 
+        remotePeerIdRef.current = null;
+        pendingPeersRef.current.clear();
+        pendingIceCandidatesRef.current = [];
+        pendingOfferRef.current = null;
+
         if (localVideoRef.current) {
             localVideoRef.current.srcObject = null;
         }
-
-        if (remoteVideoRef.current) {
-            remoteVideoRef.current.srcObject = null;
-        }
-
-        pendingPeersRef.current.clear();
-        offeredPeersRef.current.clear();
-        pendingOfferRef.current = null;
-        pendingIceCandidatesRef.current = [];
 
         setCameraStarted(false);
         setMicOn(true);
@@ -407,67 +430,112 @@ function VideoCall({ roomId }) {
         setCallStatus("Call ended");
     };
 
-    // Cleanup
+    // Cleanup when component unmounts.
     useEffect(() => {
         return () => {
-            peerConnectionRef.current?.close();
+            closePeerConnection();
 
-            localStreamRef.current?.getTracks().forEach((track) => {
-                track.stop();
-            });
+            if (localStreamRef.current) {
+                localStreamRef.current.getTracks().forEach((track) => {
+                    track.stop();
+                });
+
+                localStreamRef.current = null;
+            }
         };
-    }, []);
+    }, [closePeerConnection]);
 
     return (
-        <div>
+        <div style={{
+            padding: "20px",
+            maxWidth: "900px",
+            margin: "auto",
+            textAlign: "center",
+        }}>
             <h2>Video Call</h2>
 
-            <p>Room ID: {roomId}</p>
+            <p>
+                Room ID: <strong>{roomId}</strong>
+            </p>
 
-            <p>Status: {callStatus}</p>
+            <p>
+                Call Status: <strong>{callStatus}</strong>
+            </p>
 
-            {!cameraStarted ? (
-                <button onClick={startCamera}>
-                    Start Camera
-                </button>
-            ) : (
-                <>
+            <div style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+                gap: "15px",
+                marginBottom: "20px",
+            }}>
+                <div>
                     <h3>Your Video</h3>
 
                     <video
                         ref={localVideoRef}
                         autoPlay
-                        playsInline
                         muted
-                        style={{ width: "300px" }}
+                        playsInline
+                        style={{
+                            width: "100%",
+                            background: "#222",
+                            borderRadius: "10px",
+                            minHeight: "200px",
+                        }}
                     />
+                </div>
 
+                <div>
                     <h3>Remote Video</h3>
 
                     <video
                         ref={remoteVideoRef}
                         autoPlay
                         playsInline
-                        style={{ width: "300px" }}
+                        style={{
+                            width: "100%",
+                            background: "#222",
+                            borderRadius: "10px",
+                            minHeight: "200px",
+                        }}
                     />
+                </div>
+            </div>
 
-                    <div>
+            <div style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                gap: "10px",
+            }}>
+                {!cameraStarted && (
+                    <button onClick={startCamera}>
+                        Start Camera
+                    </button>
+                )}
+
+                {cameraStarted && (
+                    <>
                         <button onClick={toggleMic}>
-                            {micOn ? "Mute" : "Unmute"}
+                            {micOn ? "Mute Mic" : "Unmute Mic"}
                         </button>
 
                         <button onClick={toggleCamera}>
-                            {cameraOn
-                                ? "Turn Camera Off"
-                                : "Turn Camera On"}
+                            {cameraOn ? "Turn Camera Off" : "Turn Camera On"}
                         </button>
 
-                        <button onClick={endCall}>
+                        <button
+                            onClick={endCall}
+                            style={{
+                                background: "#dc2626",
+                                color: "white",
+                            }}
+                        >
                             End Call
                         </button>
-                    </div>
-                </>
-            )}
+                    </>
+                )}
+            </div>
         </div>
     );
 }
