@@ -1,105 +1,63 @@
 
-import { useEffect, useState } from "react";
-import socket from "./socket/socket";
+import { useState } from "react";
 import VideoCall from "./components/videocall";
+
+const API_URL =
+    import.meta.env.VITE_SIGNALING_SERVER_URL ||
+    "http://localhost:5000";
 
 function App() {
     const [roomId, setRoomId] = useState("");
-    const [joined, setJoined] = useState(false);
-    const [users, setUsers] = useState([]);
+    const [participantName, setParticipantName] = useState("");
+    const [session, setSession] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
 
-    useEffect(() => {
-        const handleConnect = () => {
-            console.log("Connected to backend:", socket.id);
-        };
+    const joinRoom = async () => {
+        if (!roomId.trim() || !participantName.trim()) {
+            setError("Enter both room ID and participant name.");
+            return;
+        }
 
-        const handleConnectError = (error) => {
-            console.error("Socket connection error:", error.message);
-        };
+        try {
+            setLoading(true);
+            setError("");
 
-        const handleRoomJoined = (data) => {
-            console.log("Room joined successfully:", data);
-
-            setJoined(true);
-            setUsers(data.users || []);
-        };
-
-        const handleUserJoined = (userId) => {
-            console.log("New user joined:", userId);
-
-            setUsers((prev) => {
-                if (prev.includes(userId)) return prev;
-                return [...prev, userId];
+            const response = await fetch(`${API_URL}/get-token`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    roomName: roomId.trim(),
+                    participantName: participantName.trim(),
+                }),
             });
-        };
 
-        const handleUserLeft = (userId) => {
-            console.log("User left:", userId);
+            const data = await response.json();
 
-            setUsers((prev) =>
-                prev.filter((id) => id !== userId)
-            );
-        };
-
-        socket.on("connect", handleConnect);
-        socket.on("connect_error", handleConnectError);
-        socket.on("room-joined", handleRoomJoined);
-        socket.on("user-joined", handleUserJoined);
-        socket.on("user-left", handleUserLeft);
-
-        if (socket.connected) {
-            console.log("Already connected:", socket.id);
-        }
-
-        return () => {
-            socket.off("connect", handleConnect);
-            socket.off("connect_error", handleConnectError);
-            socket.off("room-joined", handleRoomJoined);
-            socket.off("user-joined", handleUserJoined);
-            socket.off("user-left", handleUserLeft);
-        };
-    }, []);
-
-    const joinRoom = () => {
-        console.log("Join button clicked");
-        console.log("Socket connected:", socket.connected);
-        console.log("Socket ID:", socket.id);
-        console.log("Room ID:", roomId);
-
-        if (!roomId.trim()) {
-            console.log("Room ID is empty");
-            return;
-        }
-
-        if (!socket.connected) {
-            console.error("Socket is not connected!");
-            return;
-        }
-
-        socket.emit("join-room", roomId.trim(), (response) => {
-            console.log("Join acknowledgement:", response);
-
-            if (!response || !response.success) {
-                console.error(
-                    "Failed to join room:",
-                    response?.message || "No acknowledgement received"
-                );
+            if (!response.ok) {
+                throw new Error(data.error || "Unable to join room");
             }
-        });
+
+            setSession(data);
+        } catch (err) {
+            console.error("JOIN ROOM ERROR:", err);
+            setError(err.message || "Something went wrong");
+        } finally {
+            setLoading(false);
+        }
     };
 
     const leaveRoom = () => {
-        socket.emit("leave-room");
-
-        setJoined(false);
-        setUsers([]);
+        setSession(null);
     };
 
     return (
-        <div>
-            <h1>WebRTC Video Calling App</h1>
+        <div style={{ padding: "20px", textAlign: "center" }}>
+            <h1>WebRTC Group Video Call</h1>
 
-            {!joined ? (
+            {!session ? (
                 <div>
                     <input
                         type="text"
@@ -108,30 +66,34 @@ function App() {
                         onChange={(e) => setRoomId(e.target.value)}
                     />
 
-                    <button onClick={joinRoom}>
-                        Join Room
+                    <br /><br />
+
+                    <input
+                        type="text"
+                        placeholder="Enter Your Name"
+                        value={participantName}
+                        onChange={(e) => setParticipantName(e.target.value)}
+                    />
+
+                    <br /><br />
+
+                    <button onClick={joinRoom} disabled={loading}>
+                        {loading ? "Joining..." : "Join Room"}
                     </button>
+
+                    {error && (
+                        <p style={{ color: "red" }}>
+                            {error}
+                        </p>
+                    )}
                 </div>
             ) : (
-                <div>
-                    <h2>Room: {roomId}</h2>
-
-                    <h3>Connected Users: {users.length + 1}</h3>
-
-                    <ul>
-                        <li>You: {socket.id}</li>
-
-                        {users.map((id) => (
-                            <li key={id}>{id}</li>
-                        ))}
-                    </ul>
-
-                    <VideoCall roomId={roomId} />
-
-                    <button onClick={leaveRoom}>
-                        Leave Room
-                    </button>
-                </div>
+                <VideoCall
+                    roomId={session.roomName}
+                    token={session.token}
+                    serverUrl={session.serverUrl}
+                    onLeave={leaveRoom}
+                />
             )}
         </div>
     );

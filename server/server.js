@@ -1,8 +1,10 @@
-
+require("dotenv").config();
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
 const cors = require("cors");
+const crypto = require("crypto");
+const { AccessToken } = require("livekit-server-sdk");
 
 const app = express();
 const server = http.createServer(app);
@@ -23,10 +25,85 @@ const io = new Server(server, {
     },
 });
 
+// Health check
 app.get("/", (req, res) => {
     res.send("WebRTC Video Call Server Running");
 });
 
+// Generate LiveKit access token
+app.post("/get-token", async (req, res) => {
+    try {
+        const { roomName, participantName } = req.body;
+
+        if (
+            typeof roomName !== "string" ||
+            !roomName.trim() ||
+            roomName.trim().length > 100
+        ) {
+            return res.status(400).json({
+                error: "Valid room name is required",
+            });
+        }
+
+        if (
+            typeof participantName !== "string" ||
+            !participantName.trim() ||
+            participantName.trim().length > 50
+        ) {
+            return res.status(400).json({
+                error: "Valid participant name is required",
+            });
+        }
+
+        if (
+            !process.env.LIVEKIT_URL ||
+            !process.env.LIVEKIT_API_KEY ||
+            !process.env.LIVEKIT_API_SECRET
+        ) {
+            return res.status(500).json({
+                error: "LiveKit environment variables are missing",
+            });
+        }
+
+        const room = roomName.trim();
+        const identity = `participant-${crypto.randomUUID()}`;
+
+        const accessToken = new AccessToken(
+            process.env.LIVEKIT_API_KEY,
+            process.env.LIVEKIT_API_SECRET,
+            {
+                identity,
+                name: participantName.trim(),
+                ttl: "10m",
+            }
+        );
+
+        accessToken.addGrant({
+            roomJoin: true,
+            room: room,
+            canPublish: true,
+            canSubscribe: true,
+        });
+
+        const token = await accessToken.toJwt();
+
+        res.json({
+            token,
+            serverUrl: process.env.LIVEKIT_URL,
+            identity,
+            participantName: participantName.trim(),
+            roomName: room,
+        });
+    } catch (error) {
+        console.error("LIVEKIT TOKEN ERROR:", error);
+
+        res.status(500).json({
+            error: "Failed to generate LiveKit token",
+        });
+    }
+});
+
+// Existing Socket.IO functionality
 io.on("connection", (socket) => {
     console.log("User connected:", socket.id);
 
@@ -38,7 +115,10 @@ io.on("connection", (socket) => {
                 !roomId.trim()
             ) {
                 if (typeof acknowledge === "function") {
-                    acknowledge({ success: false, message: "Invalid room ID" });
+                    acknowledge({
+                        success: false,
+                        message: "Invalid room ID",
+                    });
                 }
                 return;
             }
@@ -90,7 +170,6 @@ io.on("connection", (socket) => {
         }
     });
 
-    // Forward offer to the intended user.
     socket.on("offer", ({ roomId, offer, target } = {}) => {
         if (
             !roomId ||
@@ -107,7 +186,6 @@ io.on("connection", (socket) => {
         console.log("Offer sent:", socket.id, "to", target);
     });
 
-    // Forward answer to the intended user.
     socket.on("answer", ({ roomId, answer, target } = {}) => {
         if (
             !roomId ||
@@ -124,7 +202,6 @@ io.on("connection", (socket) => {
         console.log("Answer sent:", socket.id, "to", target);
     });
 
-    // Forward ICE candidates to the intended user.
     socket.on("ice-candidate", ({ roomId, candidate, target } = {}) => {
         if (
             !roomId ||
