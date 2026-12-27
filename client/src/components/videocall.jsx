@@ -5,12 +5,14 @@ import {
     useTracks,
     VideoTrack,
     useParticipants,
-    ControlBar,
+    useLocalParticipant,
+    useRoomContext,
 } from "@livekit/components-react";
 
 import { Track } from "livekit-client";
 import "@livekit/components-styles";
 
+// Video grid
 function ParticipantGrid() {
     const participants = useParticipants();
 
@@ -36,6 +38,7 @@ function ParticipantGrid() {
                 height: "100%",
                 boxSizing: "border-box",
                 overflowY: "auto",
+                alignContent: "start",
             }}
         >
             {tracks.map((track) => (
@@ -47,7 +50,7 @@ function ParticipantGrid() {
                         overflow: "hidden",
                         position: "relative",
                         aspectRatio: "16 / 9",
-                        minHeight: "150px",
+                        minHeight: "120px",
                     }}
                 >
                     <VideoTrack
@@ -68,6 +71,7 @@ function ParticipantGrid() {
                             background: "rgba(0,0,0,0.6)",
                             padding: "5px 10px",
                             borderRadius: "6px",
+                            fontSize: "13px",
                         }}
                     >
                         {track.participant.name ||
@@ -79,17 +83,109 @@ function ParticipantGrid() {
     );
 }
 
+// Custom meeting controls
+function MeetingControls() {
+    const {
+        localParticipant,
+        isCameraEnabled,
+        isMicrophoneEnabled,
+    } = useLocalParticipant();
+
+    const room = useRoomContext();
+
+    const buttonStyle = {
+        border: "none",
+        borderRadius: "30px",
+        padding: "12px 20px",
+        fontSize: "14px",
+        fontWeight: "600",
+        cursor: "pointer",
+        minWidth: "110px",
+    };
+
+    return (
+        <div
+            style={{
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: "14px",
+                flexWrap: "wrap",
+                padding: "12px",
+                background: "#181818",
+                borderTop: "1px solid #333",
+            }}
+        >
+            <button
+                onClick={() =>
+                    localParticipant.setMicrophoneEnabled(
+                        !isMicrophoneEnabled
+                    )
+                }
+                style={{
+                    ...buttonStyle,
+                    background: isMicrophoneEnabled
+                        ? "#383838"
+                        : "#b45309",
+                    color: "white",
+                }}
+            >
+                {isMicrophoneEnabled ? "🎙 Mic On" : "🔇 Mic Off"}
+            </button>
+
+            <button
+                onClick={() =>
+                    localParticipant.setCameraEnabled(
+                        !isCameraEnabled
+                    )
+                }
+                style={{
+                    ...buttonStyle,
+                    background: isCameraEnabled
+                        ? "#383838"
+                        : "#b45309",
+                    color: "white",
+                }}
+            >
+                {isCameraEnabled ? "📷 Camera On" : "📷 Camera Off"}
+            </button>
+
+            <button
+                onClick={() => room.disconnect()}
+                style={{
+                    ...buttonStyle,
+                    background: "#dc2626",
+                    color: "white",
+                }}
+            >
+                ☎ Leave Room
+            </button>
+        </div>
+    );
+}
+
+// Main video call component
 function VideoCall({ roomId, token, serverUrl, onLeave }) {
     return (
         <div
             style={{
                 width: "100%",
-                height: "85vh",
+                height: "100vh",
                 display: "flex",
                 flexDirection: "column",
+                overflow: "hidden",
+                background: "#111",
             }}
         >
-            <h2>Room ID: {roomId}</h2>
+            <h2
+                style={{
+                    color: "white",
+                    margin: "8px 12px",
+                    flexShrink: 0,
+                }}
+            >
+                Room ID: {roomId}
+            </h2>
 
             <LiveKitRoom
                 video={true}
@@ -104,14 +200,26 @@ function VideoCall({ roomId, token, serverUrl, onLeave }) {
                 style={{
                     flex: 1,
                     minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
                     background: "#111",
                 }}
             >
-                <ParticipantGrid />
+                <div
+                    style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflow: "hidden",
+                    }}
+                >
+                    <ParticipantGrid />
+                </div>
 
                 <RoomAudioRenderer />
 
-                <ControlBar />
+                <div style={{ flexShrink: 0 }}>
+                    <MeetingControls />
+                </div>
             </LiveKitRoom>
         </div>
     );
