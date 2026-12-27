@@ -349,31 +349,32 @@ function VideoCall({ roomId, token, serverUrl, onLeave }) {
 
                 @media (max-width: 600px) {
                     .participant-grid.single-participant {
-                        grid-template-columns: minmax(0, 1fr) !important;
+                        grid-template-columns: minmax(0, 1fr);
                     }
 
-                    /* Exactly 2 users: top and bottom */
                     .participant-grid.two-participants {
                         grid-template-columns: minmax(0, 1fr) !important;
                         grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
                     }
 
-                    /* 3 or more users: existing two-column layout */
                     .participant-grid.multiple-participants {
                         grid-template-columns:
                             repeat(2, minmax(0, 1fr)) !important;
                     }
 
                     .meeting-controls {
-                        gap: 5px !important;
-                        padding: 10px 6px !important;
+                        gap: 8px !important;
+                        padding: 14px 8px !important;
                         padding-bottom:
-                            max(10px, env(safe-area-inset-bottom)) !important;
+                            max(14px, env(safe-area-inset-bottom)) !important;
                     }
 
                     .meeting-controls button {
-                        padding: 12px 3px !important;
-                        font-size: 11px !important;
+                        min-height: 64px !important;
+                        padding: 12px 4px !important;
+                        font-size: 13px !important;
+                        font-weight: 700 !important;
+                        border-radius: 22px !important;
                     }
                 }
             `}</style>
