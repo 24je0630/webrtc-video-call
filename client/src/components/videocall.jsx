@@ -22,17 +22,25 @@ function ParticipantGrid() {
         { source: Track.Source.ScreenShare, withPlaceholder: false },
     ]);
 
-    const count = tracks.length;
-
-    const columns =
-        count <= 1 ? 1 : count <= 4 ? 2 : 3;
+    const count = participants.length;
 
     return (
         <div
-            className="participant-grid"
+            className={`participant-grid ${
+                count <= 1
+                    ? "single-participant"
+                    : count === 2
+                    ? "two-participants"
+                    : "multiple-participants"
+            }`}
             style={{
                 display: "grid",
-                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                gridTemplateColumns:
+                    count <= 1
+                        ? "minmax(0, 1fr)"
+                        : count <= 4
+                        ? "repeat(2, minmax(0, 1fr))"
+                        : "repeat(3, minmax(0, 1fr))",
                 gridAutoRows: "minmax(0, 1fr)",
                 gap: "8px",
                 padding: "8px",
@@ -42,8 +50,6 @@ function ParticipantGrid() {
                 minWidth: 0,
                 boxSizing: "border-box",
                 overflow: "hidden",
-                alignContent: "stretch",
-                justifyContent: "stretch",
             }}
         >
             {tracks.map((track) => {
@@ -58,13 +64,12 @@ function ParticipantGrid() {
                 const cameraEnabled = participant.isCameraEnabled;
 
                 const hasVideo =
-                    !!track.publication?.track &&
+                    track.publication?.track &&
                     (isScreenShare || cameraEnabled);
 
                 return (
                     <div
                         key={`${participant.identity}-${track.source}`}
-                        className="participant-tile"
                         style={{
                             background: "#222",
                             borderRadius: "12px",
@@ -82,13 +87,16 @@ function ParticipantGrid() {
                                 style={{
                                     width: "100%",
                                     height: "100%",
+                                    objectFit: isScreenShare
+                                        ? "contain"
+                                        : "cover",
                                 }}
                             />
                         ) : (
                             <div
                                 style={{
-                                    position: "absolute",
-                                    inset: 0,
+                                    width: "100%",
+                                    height: "100%",
                                     display: "flex",
                                     justifyContent: "center",
                                     alignItems: "center",
@@ -131,7 +139,6 @@ function ParticipantGrid() {
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap",
-                                zIndex: 2,
                             }}
                         >
                             {participantName}
@@ -230,7 +237,21 @@ function MeetingControls() {
     };
 
     return (
-        <div className="meeting-controls">
+        <div
+            className="meeting-controls"
+            style={{
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: "8px",
+                padding: "12px 10px",
+                background: "#181818",
+                borderTop: "1px solid #333",
+                flexShrink: 0,
+                width: "100%",
+                boxSizing: "border-box",
+            }}
+        >
             <button
                 disabled={micBusy}
                 onClick={toggleMic}
@@ -239,6 +260,7 @@ function MeetingControls() {
                     background: isMicrophoneEnabled
                         ? "#383838"
                         : "#b45309",
+                    opacity: micBusy ? 0.6 : 1,
                 }}
             >
                 {micBusy
@@ -256,6 +278,7 @@ function MeetingControls() {
                     background: isCameraEnabled
                         ? "#383838"
                         : "#b45309",
+                    opacity: cameraBusy ? 0.6 : 1,
                 }}
             >
                 {cameraBusy
@@ -273,6 +296,7 @@ function MeetingControls() {
                     background: isScreenShareEnabled
                         ? "#2563eb"
                         : "#383838",
+                    opacity: screenBusy ? 0.6 : 1,
                 }}
             >
                 {screenBusy
@@ -300,96 +324,51 @@ function VideoCall({ roomId, token, serverUrl, onLeave }) {
     return (
         <>
             <style>{`
-                html, body, #root {
-                    width: 100%;
-                    height: 100%;
-                    margin: 0;
-                    padding: 0;
-                }
-
-                body {
-                    overflow: hidden;
-                    background: #111;
-                }
-
                 .video-call-container {
                     position: fixed;
                     inset: 0;
-                    width: 100vw;
+                    width: 100%;
                     height: 100dvh;
                     display: flex;
                     flex-direction: column;
                     overflow: hidden;
                     background: #111;
-                    z-index: 100;
-                }
-
-                .video-room {
-                    flex: 1;
-                    min-height: 0;
-                    min-width: 0;
-                    width: 100%;
-                    display: flex;
-                    flex-direction: column;
-                    overflow: hidden;
+                    z-index: 10;
                 }
 
                 .video-grid-wrapper {
                     flex: 1;
                     min-height: 0;
                     min-width: 0;
-                    width: 100%;
-                    height: 100%;
                     overflow: hidden;
                 }
 
                 .participant-grid {
                     align-content: stretch;
-                    justify-content: stretch;
-                }
-
-                .participant-tile .lk-video-track {
-                    position: absolute !important;
-                    inset: 0 !important;
-                    width: 100% !important;
-                    height: 100% !important;
-                }
-
-                .participant-tile video {
-                    width: 100% !important;
-                    height: 100% !important;
-                    object-fit: cover !important;
-                }
-
-                .meeting-controls {
-                    display: flex;
-                    justify-content: center;
-                    align-items: center;
-                    gap: 8px;
-                    padding: 12px 10px;
-                    background: #181818;
-                    border-top: 1px solid #333;
-                    flex-shrink: 0;
-                    width: 100%;
-                    box-sizing: border-box;
-                    z-index: 5;
                 }
 
                 @media (max-width: 600px) {
-                    .participant-grid {
+                    .participant-grid.single-participant {
+                        grid-template-columns: minmax(0, 1fr) !important;
+                    }
+
+                    /* Exactly 2 users: top and bottom */
+                    .participant-grid.two-participants {
+                        grid-template-columns: minmax(0, 1fr) !important;
+                        grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+                    }
+
+                    /* 3 or more users: existing two-column layout */
+                    .participant-grid.multiple-participants {
                         grid-template-columns:
                             repeat(2, minmax(0, 1fr)) !important;
                     }
 
-                    .participant-grid:has(.participant-tile:only-child) {
-                        grid-template-columns: minmax(0, 1fr) !important;
-                    }
-
                     .meeting-controls {
-                        gap: 5px;
-                        padding: 10px 6px;
+                        gap: 5px !important;
+                        padding: 10px 6px !important;
                         padding-bottom:
-                            max(10px, env(safe-area-inset-bottom));
+                            max(10px, env(safe-area-inset-bottom)) !important;
                     }
 
                     .meeting-controls button {
@@ -430,8 +409,6 @@ function VideoCall({ roomId, token, serverUrl, onLeave }) {
                     style={{
                         flex: 1,
                         minHeight: 0,
-                        minWidth: 0,
-                        width: "100%",
                         display: "flex",
                         flexDirection: "column",
                         overflow: "hidden",
