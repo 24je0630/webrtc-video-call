@@ -1,4 +1,6 @@
+
 require("dotenv").config();
+
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -9,18 +11,60 @@ const { AccessToken } = require("livekit-server-sdk");
 const app = express();
 const server = http.createServer(app);
 
+// Configured frontend origins
 const allowedOrigins = (
     process.env.FRONTEND_URL || "http://localhost:5173"
 )
     .split(",")
     .map((origin) => origin.trim().replace(/\/$/, ""));
 
-app.use(cors({ origin: allowedOrigins }));
+// Check whether an origin is allowed
+const isAllowedOrigin = (origin, callback) => {
+    // Allow requests without an Origin header (Postman, server-to-server)
+    if (!origin) {
+        return callback(null, true);
+    }
+
+    const normalizedOrigin = origin.replace(/\/$/, "");
+
+    // Allow configured frontend URLs
+    if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+    }
+
+    // Allow localhost development
+    if (/^https?:\/\/localhost(:\d+)?$/.test(normalizedOrigin)) {
+        return callback(null, true);
+    }
+
+    // Allow local network IPs for mobile testing
+    const localNetworkPattern =
+        /^http:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+
+    if (localNetworkPattern.test(normalizedOrigin)) {
+        return callback(null, true);
+    }
+
+    console.log("CORS blocked origin:", origin);
+
+    return callback(new Error("Not allowed by CORS"));
+};
+
+// Express CORS
+app.use(
+    cors({
+        origin: isAllowedOrigin,
+        methods: ["GET", "POST", "OPTIONS"],
+        allowedHeaders: ["Content-Type", "Authorization"],
+    })
+);
+
 app.use(express.json());
 
+// Socket.IO CORS
 const io = new Server(server, {
     cors: {
-        origin: allowedOrigins,
+        origin: isAllowedOrigin,
         methods: ["GET", "POST"],
     },
 });
