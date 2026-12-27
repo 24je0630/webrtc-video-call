@@ -41,44 +41,87 @@ function ParticipantGrid() {
                 alignContent: "start",
             }}
         >
-            {tracks.map((track) => (
-                <div
-                    key={`${track.participant.identity}-${track.source}`}
-                    style={{
-                        background: "#222",
-                        borderRadius: "12px",
-                        overflow: "hidden",
-                        position: "relative",
-                        aspectRatio: "16 / 9",
-                        minHeight: "120px",
-                    }}
-                >
-                    <VideoTrack
-                        trackRef={track}
-                        style={{
-                            width: "100%",
-                            height: "100%",
-                            objectFit: "cover",
-                        }}
-                    />
+            {tracks.map((track) => {
+                const participant = track.participant;
 
+                const participantName =
+                    participant.name || participant.identity;
+
+                const cameraEnabled = participant.isCameraEnabled;
+
+                return (
                     <div
+                        key={`${participant.identity}-${track.source}`}
                         style={{
-                            position: "absolute",
-                            bottom: "10px",
-                            left: "10px",
-                            color: "white",
-                            background: "rgba(0,0,0,0.6)",
-                            padding: "5px 10px",
-                            borderRadius: "6px",
-                            fontSize: "13px",
+                            background: "#222",
+                            borderRadius: "12px",
+                            overflow: "hidden",
+                            position: "relative",
+                            aspectRatio: "16 / 9",
+                            minHeight: "120px",
                         }}
                     >
-                        {track.participant.name ||
-                            track.participant.identity}
+                        {cameraEnabled && track.publication?.track ? (
+                            <VideoTrack
+                                trackRef={track}
+                                style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover",
+                                }}
+                            />
+                        ) : (
+                            <div
+                                style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    display: "flex",
+                                    justifyContent: "center",
+                                    alignItems: "center",
+                                    background: "#222",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        width: "110px",
+                                        height: "110px",
+                                        maxWidth: "65%",
+                                        maxHeight: "65%",
+                                        borderRadius: "50%",
+                                        background: "#5265a8",
+                                        display: "flex",
+                                        justifyContent: "center",
+                                        alignItems: "center",
+                                        color: "white",
+                                        fontSize: "48px",
+                                        fontWeight: "600",
+                                    }}
+                                >
+                                    {participantName
+                                        .trim()
+                                        .charAt(0)
+                                        .toUpperCase() || "?"}
+                                </div>
+                            </div>
+                        )}
+
+                        <div
+                            style={{
+                                position: "absolute",
+                                bottom: "10px",
+                                left: "10px",
+                                color: "white",
+                                background: "rgba(0,0,0,0.6)",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                fontSize: "13px",
+                            }}
+                        >
+                            {participantName}
+                        </div>
                     </div>
-                </div>
-            ))}
+                );
+            })}
         </div>
     );
 }
@@ -117,11 +160,15 @@ function MeetingControls() {
             }}
         >
             <button
-                onClick={() =>
-                    localParticipant.setMicrophoneEnabled(
-                        !isMicrophoneEnabled
-                    )
-                }
+                onClick={async () => {
+                    try {
+                        await localParticipant.setMicrophoneEnabled(
+                            !isMicrophoneEnabled
+                        );
+                    } catch (error) {
+                        console.error("Microphone toggle failed:", error);
+                    }
+                }}
                 style={{
                     ...buttonStyle,
                     background: isMicrophoneEnabled
@@ -134,11 +181,15 @@ function MeetingControls() {
             </button>
 
             <button
-                onClick={() =>
-                    localParticipant.setCameraEnabled(
-                        !isCameraEnabled
-                    )
-                }
+                onClick={async () => {
+                    try {
+                        await localParticipant.setCameraEnabled(
+                            !isCameraEnabled
+                        );
+                    } catch (error) {
+                        console.error("Camera toggle failed:", error);
+                    }
+                }}
                 style={{
                     ...buttonStyle,
                     background: isCameraEnabled
