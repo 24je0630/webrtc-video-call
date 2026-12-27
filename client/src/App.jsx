@@ -53,49 +53,48 @@ function App() {
         setSession(null);
     };
 
+    // Render meeting outside the join-page wrapper
+    if (session) {
+        return (
+            <VideoCall
+                roomId={session.roomName}
+                token={session.token}
+                serverUrl={session.serverUrl}
+                onLeave={leaveRoom}
+            />
+        );
+    }
+
     return (
-        <div style={{ padding: "20px", textAlign: "center" }}>
+        <main className="app-shell">
             <h1>WebRTC Group Video Call</h1>
 
-            {!session ? (
-                <div>
-                    <input
-                        type="text"
-                        placeholder="Enter Room ID"
-                        value={roomId}
-                        onChange={(e) => setRoomId(e.target.value)}
-                    />
-
-                    <br /><br />
-
-                    <input
-                        type="text"
-                        placeholder="Enter Your Name"
-                        value={participantName}
-                        onChange={(e) => setParticipantName(e.target.value)}
-                    />
-
-                    <br /><br />
-
-                    <button onClick={joinRoom} disabled={loading}>
-                        {loading ? "Joining..." : "Join Room"}
-                    </button>
-
-                    {error && (
-                        <p style={{ color: "red" }}>
-                            {error}
-                        </p>
-                    )}
-                </div>
-            ) : (
-                <VideoCall
-                    roomId={session.roomName}
-                    token={session.token}
-                    serverUrl={session.serverUrl}
-                    onLeave={leaveRoom}
+            <div className="join-form">
+                <input
+                    type="text"
+                    placeholder="Enter Room ID"
+                    value={roomId}
+                    onChange={(e) => setRoomId(e.target.value)}
                 />
-            )}
-        </div>
+
+                <input
+                    type="text"
+                    placeholder="Enter Your Name"
+                    value={participantName}
+                    onChange={(e) => setParticipantName(e.target.value)}
+                />
+
+                <button onClick={joinRoom} disabled={loading}>
+                    {loading ? "Joining..." : "Join Room"}
+                </button>
+
+                {error && (
+                    <p style={{ color: "red" }}>
+                        {error}
+                    </p>
+                )}
+            </div>
+        </main>
     );
 }
 
